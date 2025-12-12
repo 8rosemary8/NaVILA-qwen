@@ -145,11 +145,39 @@ def load_pretrained_model(
                 model = LlavaGemmaForCausalLM.from_pretrained(
                     model_path, config=config, low_cpu_mem_usage=True, **kwargs
                 )
+            elif "qwen" in model_name.lower() and "vl" in model_name.lower():
+                # Qwen3-VL is a complete VLM, load it directly
+                print("Loading Qwen3-VL model...")
+                from transformers import AutoProcessor
+                from llava.model.language_model.llava_qwen import LlavaQwenConfig, LlavaQwenForCausalLM
+                # Load Qwen3-VL directly using AutoModelForCausalLM
+                base_model = AutoModelForCausalLM.from_pretrained(
+                    model_path, low_cpu_mem_usage=True, trust_remote_code=True, **kwargs
+                )
+                tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=True)
+                # Wrap it in LlavaQwenForCausalLM for compatibility
+                try:
+                    qwen_config = LlavaQwenConfig.from_pretrained(model_path)
+                except:
+                    # If config loading fails, create a default config
+                    qwen_config = LlavaQwenConfig()
+                model = LlavaQwenForCausalLM(config=qwen_config, base_model=base_model)
+                model.tokenizer = tokenizer
+                # Try to get image processor
+                try:
+                    processor = AutoProcessor.from_pretrained(model_path, trust_remote_code=True)
+                    if hasattr(processor, 'image_processor'):
+                        image_processor = processor.image_processor
+                    else:
+                        image_processor = processor
+                except:
+                    image_processor = None
             else:
                 # kentang-mit@: llama-2 model
                 # config._attn_implementation = "flash_attention_2"
                 model = LlavaLlamaModel(config=config, low_cpu_mem_usage=True, **kwargs)
-            tokenizer = model.tokenizer
+            if "qwen" not in model_name.lower() or "vl" not in model_name.lower():
+                tokenizer = model.tokenizer
     else:
         # Load language model
         if model_base is not None:
@@ -176,23 +204,61 @@ def load_pretrained_model(
     model.eval()
     image_processor = None
     if is_mm_model(model_path):
-        mm_use_im_start_end = getattr(model.config, "mm_use_im_start_end", False)
-        mm_use_im_patch_token = getattr(model.config, "mm_use_im_patch_token", True)
-        if mm_use_im_patch_token:
-            tokenizer.add_tokens([DEFAULT_IMAGE_PATCH_TOKEN], special_tokens=True)
-        if mm_use_im_start_end:
-            tokenizer.add_tokens([DEFAULT_IM_START_TOKEN, DEFAULT_IM_END_TOKEN], special_tokens=True)
-        model.resize_token_embeddings(len(tokenizer))
-        vision_tower = model.get_vision_tower()
-        vision_tower.to(device=device, dtype=torch.float16)
-        # vision_tower.to(device=device, dtype=torch.bfloat16)
-        mm_projector = model.get_mm_projector()
-        mm_projector.to(device=device, dtype=torch.float16)
-        # mm_projector.to(device=device, dtype=torch.bfloat16)
-        image_processor = vision_tower.image_processor
+        # Handle Qwen3-VL separately as it's a complete VLM
+        if "qwen" in model_name.lower() and "vl" in model_name.lower():
+            # Qwen3-VL already has its own image processor
+            # image_processor should have been set above
+            if image_processor is None:
+                try:
+                    from transformers import AutoProcessor
+                    processor = AutoProcessor.from_pretrained(model_path, trust_remote_code=True)
+                    if hasattr(processor, 'image_processor'):
+                        image_processor = processor.image_processor
+                    else:
+                        image_processor = processor
+                except:
+                    warnings.warn("Could not load image processor for Qwen3-VL")
+        else:
+            # Standard LLaVA model processing
+            mm_use_im_start_end = getattr(model.config, "mm_use_im_start_end", False)
+            mm_use_im_patch_token = getattr(model.config, "mm_use_im_patch_token", True)
+            if mm_use_im_patch_token:
+                tokenizer.add_tokens([DEFAULT_IMAGE_PATCH_TOKEN], special_tokens=True)
+            if mm_use_im_start_end:
+                tokenizer.add_tokens([DEFAULT_IM_START_TOKEN, DEFAULT_IM_END_TOKEN], special_tokens=True)
+            model.resize_token_embeddings(len(tokenizer))
+            vision_tower = model.get_vision_tower()
+            vision_tower.to(device=device, dtype=torch.float16)
+            # vision_tower.to(device=device, dtype=torch.bfloat16)
+            mm_projector = model.get_mm_projector()
+            mm_projector.to(device=device, dtype=torch.float16)
+            # mm_projector.to(device=device, dtype=torch.bfloat16)
+            image_processor = vision_tower.image_processor
 
-    if hasattr(model.llm.config, "max_sequence_length"):
-        context_len = model.config.max_sequence_length
+    # Get context length
+    if "qwen" in model_name.lower() and "vl" in model_name.lower():
+        # For Qwen3-VL, get context length from the base model
+        if hasattr(model.model, 'config'):
+            if hasattr(model.model.config, "max_sequence_length"):
+                context_len = model.model.config.max_sequence_length
+            elif hasattr(model.model.config, "max_position_embeddings"):
+                context_len = model.model.config.max_position_embeddings
+            else:
+                context_len = 2048
+        else:
+            context_len = 2048
+    elif hasattr(model, 'llm') and hasattr(model.llm, 'config'):
+        if hasattr(model.llm.config, "max_sequence_length"):
+            context_len = model.llm.config.max_sequence_length
+        else:
+            context_len = 2048
+    elif hasattr(model, 'config'):
+        if hasattr(model.config, "max_sequence_length"):
+            context_len = model.config.max_sequence_length
+        elif hasattr(model.config, "max_position_embeddings"):
+            context_len = model.config.max_position_embeddings
+        else:
+            context_len = 2048
     else:
         context_len = 2048
 

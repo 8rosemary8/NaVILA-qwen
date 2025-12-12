@@ -463,6 +463,18 @@ llama_3_chat = Conversation(
     sep2="<|end_of_text|>",
 )
 
+# Qwen3-VL conversation template
+conv_qwen = Conversation(
+    system="You are a helpful assistant.",
+    roles=("user", "assistant"),
+    version="qwen",
+    messages=(),
+    offset=0,
+    sep_style=SeparatorStyle.TWO,
+    sep="<|im_end|>",
+    sep2="<|im_end|>",
+)
+
 
 default_conversation = conv_auto
 conv_templates = {
@@ -484,6 +496,7 @@ conv_templates = {
     "v1_mmtag": conv_llava_v1_mmtag,
     "llava_llama_2": conv_llava_llama_2,
     "mpt": conv_mpt,
+    "qwen": conv_qwen,
 }
 
 
@@ -497,6 +510,9 @@ CONVERSATION_MODE_MAPPING = {
     "llama-3": "llama_3",
     "llama3": "llama_3",
     "mpt": "mpt",
+    "qwen": "qwen",
+    "qwen3-vl": "qwen",
+    "qwen3_vl": "qwen",
 }
 
 
